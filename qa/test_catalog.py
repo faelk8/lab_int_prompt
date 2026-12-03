@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import io
+import json
 import zipfile
 from pathlib import Path
+
+import pytest
 
 from fuel_intelligence.domain.models import CatalogFile
 from fuel_intelligence.infrastructure import anp_catalog
@@ -114,3 +118,54 @@ def test_prepare_csvs_stages_legacy_encoding_and_preserves_original(tmp_path: Pa
     assert "São José" in content
     assert "12345678000199" in content
     assert (source_dir / "old.csv").read_bytes() == original
+
+
+@pytest.mark.parametrize("ext", ["csv", "zip"])
+def test_revision_replaces_active_files_without_deleting_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ext: str
+) -> None:
+    """Mantém apenas a revisão ativa e migra manifestos da versão anterior."""
+    raw = tmp_path / "raw"
+    manifest = tmp_path / "manifest.json"
+    link = CatalogFile(f"https://example.invalid/prices.{ext}", "preços", 2026, ())
+    payload = b""
+
+    def response(price: str) -> bytes:
+        content = (
+            "region;state;municipality;product;Data da Coleta;Valor de Venda;unit\n"
+            f"SE;SP;Cidade Exemplo;Gasolina;01/06/2026;{price};R$/L\n"
+        ).encode()
+        if ext == "csv":
+            return content
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("prices.csv", content)
+        return buffer.getvalue()
+
+    monkeypatch.setattr(anp_catalog, "_request", lambda _url: payload)
+    monkeypatch.setattr(
+        anp_catalog, "_remote_metadata", lambda _url: {"ETag": hashlib.sha256(payload).hexdigest()}
+    )
+    payload = response("5,00")
+    first = anp_catalog.download_files([link], raw, manifest)[0]
+    legacy = json.loads(manifest.read_text())
+    legacy[link.url].pop("staged_files")
+    manifest.write_text(json.dumps(legacy))
+    (raw / anp_catalog.ACTIVE_FILES_NAME).unlink()
+    anp_catalog.download_files([link], raw, manifest)
+    old_paths = anp_catalog.active_csv_paths(str(raw))
+    assert isinstance(old_paths, list) and len(old_paths) == 1
+
+    payload = response("7,00")
+    anp_catalog.download_files([link], raw, manifest)
+    active = anp_catalog.active_csv_paths(str(raw))
+    assert isinstance(active, list) and len(active) == 1
+    assert active != old_paths and Path(old_paths[0]).is_file()
+    assert Path(first.local_path).is_file()
+    with Path(active[0]).open(newline="", encoding="utf-8") as handle:
+        assert [row["sale_price"] for row in csv.DictReader(handle)] == ["7,00"]
+
+    payload = response("8,00")[:-1] if ext == "zip" else b"coluna inesperada\n1\n"
+    with pytest.raises(anp_catalog.DownloadError):
+        anp_catalog.download_files([link], raw, manifest)
+    assert anp_catalog.active_csv_paths(str(raw)) == active
