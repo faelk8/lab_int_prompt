@@ -1,0 +1,10 @@
+Região - Sigla;Estado - Sigla;Município;Produto;Data da Coleta;Valor de Venda;Unidade de Medida
+SE;SP;Cidade Exemplo;Gasolina Comum;01/06/2026;R$ 6,20;R$/ litro
+SE;SP;Cidade Exemplo;Gasolina Comum;02/06/2026;R$ 6,30;R$/ litro
+SE;SP;Cidade Exemplo;Gasolina Comum;03/06/2026;R$ 6,25;R$/ litro
+SE;SP;Cidade Exemplo;Gasolina Comum;04/06/2026;R$ 6,10;R$/ litro
+SE;SP;Cidade Exemplo;Gasolina Comum;05/06/2026;R$ 6,35;R$/ litro
+SE;SP;Cidade Exemplo;Etanol Hidratado;01/06/2026;R$ 4,20;R$/ litro
+SE;SP;Cidade Exemplo;Etanol Hidratado;03/06/2026;R$ 4,10;R$/ litro
+SE;SP;Cidade Exemplo;Etanol Hidratado;05/06/2026;R$ 4,30;R$/ litro
+SE;SP;Cidade Exemplo;Gasolina Comum;xx/06/2026;valor inválido;R$/ litro
