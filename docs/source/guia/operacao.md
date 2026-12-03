@@ -60,12 +60,24 @@ FUEL_RAW_DIR=data/audit/raw FUEL_GOLD_DIR=data/audit/gold-real \
 FUEL_GOLD_CSV=data/audit/gold-real make dashboard
 ```
 
+O download grava `_active_files.json` no destino com os CSVs das versões
+ativas do manifesto. Spark usa essa seleção mesmo quando há arquivos
+canônicos de revisões anteriores na pasta. Para migrar uma pasta criada
+antes desse índice, repita o download com o mesmo destino e manifesto.
+Use um diretório separado para lotes preparados manualmente.
+
 | Configuração | Função |
 | --- | --- |
 | `FUEL_RAW_DIR` | Diretório de CSVs canônicos para Spark |
 | `FUEL_CSV_DELIMITER` | Delimitador canônico, vírgula por padrão |
 | `FUEL_GOLD_DIR` | Destino do CSV exportado |
 | `FUEL_GOLD_CSV` | CSV ou diretório de partes lido pelo Streamlit |
+
+Para validar a seleção da revisão ativa e a quarentena no Spark local:
+
+```bash
+SPARK_LOCAL_IP=127.0.0.1 FUEL_SPARK_TESTS=1 poetry run pytest -q
+```
 
 ## Falhas e recuperação
 

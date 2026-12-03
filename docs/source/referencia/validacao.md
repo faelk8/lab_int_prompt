@@ -19,6 +19,12 @@ R$ 6,25/L. Para três observações de etanol, a média e a mediana foram
 R$ 4,20/L. A última coleta de ambos foi em 5 de junho.
 Esses valores são sintéticos.
 
+Na revisão da PR #2, o caso de regressão substituiu uma observação sintética
+de R$ 5,00 por R$ 7,00 na mesma URL. A Gold reprocessada manteve uma única
+observação de R$ 7,00. O teste também verificou a rejeição de cada uma das
+cinco dimensões obrigatórias vazias. No Streamlit, a seleção de unidade
+isolou os valores e a variação semanal de cada série.
+
 ## O que falta para concluir a especificação
 
 | Prioridade | Entrega | Evidência esperada |

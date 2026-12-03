@@ -21,11 +21,14 @@ independente da execução declarativa.
 
 A descoberta e o download ficam fora dos decorators. A ingestão aproveita
 cache por URL e verificadores HTTP, e guarda originais versionados por hash.
-O processamento Spark reavalia os arquivos canônicos disponíveis no lote.
-Preservar várias versões pode incluir linhas alteradas mais de uma vez se forem
-carregadas juntas. A deduplicação usa hash da linha bruta, com escolha por
+O processamento Spark lê os arquivos canônicos apontados pelo índice de
+versões ativas do manifesto. Uma revisão na mesma URL substitui o conjunto
+ativo daquela URL e preserva os arquivos anteriores para auditoria.
+A deduplicação usa hash da linha bruta, com escolha por
 instante de ingestão e nome de arquivo. Ela cobre duplicatas exatas,
 sem garantia de exactly-once entre download, staging e materialização.
+Arquivos de URLs diferentes ainda podem cobrir a mesma observação com
+valores distintos. A política de precedência entre essas fontes segue pendente.
 
 Spark configura UTC para processamento. A coleta é uma data civil do CSV.
 Chegadas atrasadas entram em um próximo lote. O fluxo não usa watermark nem

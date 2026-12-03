@@ -1,6 +1,8 @@
+"""Configura o portal técnico Fuel Intelligence."""
+
+import sys
 from datetime import datetime
 from pathlib import Path
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
