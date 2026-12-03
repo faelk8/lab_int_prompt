@@ -1,0 +1,37 @@
+[project]
+name = "fuel-intelligence"
+version = "0.1.0"
+description = "Laboratório local de engenharia de dados sobre pesquisas de preços da ANP"
+authors = [{ name = "Rafael" }]
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = ["pyspark[pipelines]==4.2.0", "streamlit==1.55.0"]
+
+[project.scripts]
+fuel-intelligence = "fuel_intelligence.cli:main"
+
+[tool.poetry]
+packages = [{ include = "fuel_intelligence", from = "src" }]
+
+[tool.poetry.group.dev.dependencies]
+pytest = "9.0.2"
+ruff = "0.15.1"
+mypy = "1.17.1"
+
+[tool.pytest.ini_options]
+testpaths = ["qa"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "D"]
+ignore = ["D203", "D213"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+strict = true
+files = ["src"]
