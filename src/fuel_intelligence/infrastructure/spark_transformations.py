@@ -6,6 +6,9 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import StringType, StructField, StructType
 
+from fuel_intelligence.domain.normalization import REQUIRED_DIMENSIONS
+from fuel_intelligence.infrastructure.anp_catalog import active_csv_paths
+
 CANONICAL_SCHEMA = StructType(
     [
         StructField("region", StringType(), True),
@@ -32,6 +35,36 @@ CASE
 END
 """
 
+_DIMENSION_SQL = ",\n".join(
+    rf"nullif(regexp_replace({field}, r'(?U)^\s+|\s+$', ''), '') AS {field}"
+    for field in REQUIRED_DIMENSIONS
+)
+_MISSING_DIMENSIONS_SQL = ", ".join(
+    f"CASE WHEN {field} IS NULL THEN '{field}' END" for field in REQUIRED_DIMENSIONS
+)
+_CLASSIFIED_SQL = f"""
+    WITH parsed AS (
+      SELECT
+        {_DIMENSION_SQL},
+        try_to_timestamp(collection_date, 'yyyy-MM-dd') AS collection_timestamp,
+        try_cast(regexp_replace({_PRICE_SQL}, ',', '.') AS DECIMAL(12, 3))
+          AS sale_price_brl_per_unit,
+        source_file, source_row_hash, ingested_at, schema_version
+      FROM bronze_prices
+    ),
+    classified AS (
+      SELECT *,
+        CASE
+          WHEN concat_ws(', ', {_MISSING_DIMENSIONS_SQL}) <> ''
+            THEN concat('campos vazios: ', concat_ws(', ', {_MISSING_DIMENSIONS_SQL}))
+          WHEN collection_timestamp IS NULL THEN 'data inválida'
+          WHEN sale_price_brl_per_unit IS NULL OR sale_price_brl_per_unit <= 0
+            THEN 'preço ausente ou inválido'
+        END AS reason
+      FROM parsed
+    )
+"""
+
 
 def read_bronze(spark: SparkSession, raw_dir: str, delimiter: str = ",") -> DataFrame:
     """Lê CSVs canônicos e acrescenta instante de ingestão em UTC."""
@@ -43,7 +76,7 @@ def read_bronze(spark: SparkSession, raw_dir: str, delimiter: str = ",") -> Data
         .option("encoding", "UTF-8")
         .option("mode", "PERMISSIVE")
         .option("enforceSchema", False)
-        .load(raw_dir)
+        .load(active_csv_paths(raw_dir))
         .withColumn("ingested_at", F.current_timestamp())
     )
 
@@ -52,34 +85,19 @@ def normalize_silver(spark: SparkSession) -> DataFrame:
     """Normaliza os campos e elimina linhas inválidas e reprocessamentos exatos."""
     return spark.sql(
         f"""
-        WITH parsed AS (
-          SELECT
-            upper(trim(region)) AS region,
-            upper(trim(state)) AS state,
-            trim(municipality) AS municipality,
-            trim(product) AS product,
-            try_to_timestamp(collection_date, 'yyyy-MM-dd') AS collection_timestamp,
-            trim(unit) AS unit,
-            source_file,
-            source_row_hash,
-            ingested_at,
-            schema_version,
-            try_cast(
-              regexp_replace({_PRICE_SQL}, ',', '.') AS DECIMAL(12, 3)
-            ) AS sale_price_brl_per_unit
-          FROM bronze_prices
-        ),
+        {_CLASSIFIED_SQL},
         ranked AS (
           SELECT
             *,
             row_number() OVER (
               PARTITION BY source_row_hash ORDER BY ingested_at, source_file
             ) AS _duplicate_rank
-          FROM parsed
+          FROM classified
+          WHERE reason IS NULL
         )
         SELECT
-          region,
-          state,
+          upper(region) AS region,
+          upper(state) AS state,
           municipality,
           product,
           CAST(collection_timestamp AS DATE) AS collection_date,
@@ -90,11 +108,7 @@ def normalize_silver(spark: SparkSession) -> DataFrame:
           ingested_at,
           schema_version
         FROM ranked
-        WHERE collection_timestamp IS NOT NULL
-          AND sale_price_brl_per_unit > 0
-          AND municipality IS NOT NULL
-          AND length(municipality) > 0
-          AND _duplicate_rank = 1
+        WHERE _duplicate_rank = 1
         """
     )
 
@@ -103,28 +117,10 @@ def quarantine(spark: SparkSession) -> DataFrame:
     """Conta rejeições por arquivo e motivo sem incluir conteúdo identificador."""
     return spark.sql(
         f"""
-        WITH parsed AS (
-          SELECT
-            source_file,
-            try_to_timestamp(collection_date, 'yyyy-MM-dd') AS parsed_date,
-            try_cast(regexp_replace({_PRICE_SQL}, ',', '.') AS DECIMAL(12, 3)) AS parsed_price,
-            municipality
-          FROM bronze_prices
-        )
-        SELECT
-          source_file,
-          CASE
-            WHEN parsed_date IS NULL THEN 'data inválida'
-            WHEN parsed_price IS NULL OR parsed_price <= 0 THEN 'preço ausente ou inválido'
-            ELSE 'município ausente'
-          END AS reason,
-          count(*) AS rejected_rows
-        FROM parsed
-        WHERE parsed_date IS NULL
-          OR parsed_price IS NULL
-          OR parsed_price <= 0
-          OR municipality IS NULL
-          OR length(trim(municipality)) = 0
+        {_CLASSIFIED_SQL}
+        SELECT source_file, reason, count(*) AS rejected_rows
+        FROM classified
+        WHERE reason IS NOT NULL
         GROUP BY source_file, reason
         """
     )

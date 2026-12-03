@@ -14,6 +14,7 @@ from fuel_intelligence.domain.errors import SchemaError
 from fuel_intelligence.domain.models import FuelObservation, RejectedRow
 
 SCHEMA_VERSION = "1"
+REQUIRED_DIMENSIONS = ("region", "state", "municipality", "product", "unit")
 ALIASES: dict[str, tuple[str, ...]] = {
     "region": ("regiao - sigla", "regiao", "region"),
     "state": ("estado - sigla", "estado", "uf", "state"),
@@ -90,7 +91,7 @@ def normalize_record(
     values = {field: (row.get(source) or "").strip() for field, source in mapping.items()}
     missing = [
         field
-        for field in ("region", "state", "municipality", "product", "unit")
+        for field in REQUIRED_DIMENSIONS
         if not values[field]
     ]
     if missing:

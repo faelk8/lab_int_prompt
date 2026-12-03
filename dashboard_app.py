@@ -66,19 +66,18 @@ def main() -> None:
     with st.sidebar:
         st.header("Filtros")
         products = sorted({str(row["product"]) for row in rows})
-        states = sorted({str(row["state"]) for row in rows})
         selected_product = st.selectbox("Produto", products)
+        product_rows = [row for row in rows if row["product"] == selected_product]
+        states = sorted({row["state"] for row in product_rows})
         selected_state = st.selectbox("UF", states)
-        municipalities = sorted(
-            {
-                str(row["municipality"])
-                for row in rows
-                if row["product"] == selected_product and row["state"] == selected_state
-            }
-        )
+        state_rows = [row for row in product_rows if row["state"] == selected_state]
+        municipalities = sorted({row["municipality"] for row in state_rows})
         selected_municipality = st.selectbox("Município", municipalities)
+        local_rows = [row for row in state_rows if row["municipality"] == selected_municipality]
+        selected_unit = st.selectbox("Unidade", sorted({row["unit"] for row in local_rows}))
+        series = [row for row in local_rows if row["unit"] == selected_unit]
         include_small = st.checkbox("Incluir amostras com menos de 5 observações", value=False)
-        periods = sorted({row["period_start"] for row in rows})
+        periods = sorted({row["period_start"] for row in series})
         date_range = st.date_input(
             "Período",
             value=(periods[0], periods[-1]),
@@ -95,11 +94,8 @@ def main() -> None:
 
     selected = [
         row
-        for row in rows
-        if row["product"] == selected_product
-        and row["state"] == selected_state
-        and row["municipality"] == selected_municipality
-        and start_date <= row["period_start"] <= end_date
+        for row in series
+        if start_date <= row["period_start"] <= end_date
         and (include_small or row["observation_count"] >= MINIMUM_OBSERVATIONS)
     ]
     if not selected:
@@ -113,7 +109,6 @@ def main() -> None:
     if (
         previous
         and latest["period_start"] - previous["period_start"] == timedelta(days=7)
-        and latest["unit"] == previous["unit"]
         and previous["mean_price_brl_per_unit"] > 0
     ):
         delta = (
@@ -134,11 +129,12 @@ def main() -> None:
         f"unidade: {latest['unit']} · fonte: CSV da pesquisa ANP"
     )
     st.subheader("Preço médio por semana")
+    price_label = f"Preço médio ({selected_unit})"
     chart_data = {
         "Período": [row["period_start"].isoformat() for row in selected],
-        "Preço médio (R$/unidade)": [float(row["mean_price_brl_per_unit"]) for row in selected],
+        price_label: [float(row["mean_price_brl_per_unit"]) for row in selected],
     }
-    st.line_chart(chart_data, x="Período", y="Preço médio (R$/unidade)")
+    st.line_chart(chart_data, x="Período", y=price_label)
     st.subheader("Resumo da amostra")
     st.dataframe(
         [

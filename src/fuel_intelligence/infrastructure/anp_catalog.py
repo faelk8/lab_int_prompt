@@ -25,6 +25,9 @@ ANP_PAGE = "https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/seri
 USER_AGENT = "FuelIntelligence/0.1 (local educational project; contact: repository maintainer)"
 MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 512 * 1024 * 1024
+ACTIVE_FILES_NAME = "_active_files.json"
+_VERSIONED_ORIGINAL = re.compile(r"\.[0-9a-f]{12}\.(?:csv|zip)$", re.IGNORECASE)
+type ManifestEntry = dict[str, str | int | list[str]]
 PRODUCT_TERMS: dict[str, tuple[str, ...]] = {
     "gasolina": ("gasolina",),
     "etanol": ("etanol",),
@@ -151,7 +154,7 @@ def download_files(
     """Baixa arquivos com retry e nomes versionados por hash, sem apagar dados locais."""
     if retries < 1:
         raise ValueError("retries deve ser pelo menos 1")
-    if dry_run:
+    if dry_run or not files:
         return []
     destination.mkdir(parents=True, exist_ok=True)
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,20 +172,9 @@ def download_files(
                     url=str(cached["url"]),
                     local_path=str(cached["local_path"]),
                     sha256=str(cached["sha256"]),
-                    size_bytes=int(cached["size_bytes"]),
+                    size_bytes=cast(int, cached["size_bytes"]),
                     fetched_at=str(cached["fetched_at"]),
                 )
-                if cached_record.local_path.lower().endswith(".zip"):
-                    _extract_csvs(Path(cached_record.local_path), destination, cached_record.sha256)
-                else:
-                    source_path = Path(cached_record.local_path)
-                    source_content = source_path.read_bytes()
-                    _stage_csv(
-                        source_content,
-                        source_path.name,
-                        cached_record.sha256,
-                        destination,
-                    )
                 records.append(cached_record)
                 continue
         content: bytes | None = None
@@ -210,10 +202,7 @@ def download_files(
             temporary_path = local_path.with_suffix(local_path.suffix + ".tmp")
             temporary_path.write_bytes(content)
             temporary_path.replace(local_path)
-        if suffix == ".zip":
-            _extract_csvs(local_path, destination, sha256)
-        else:
-            _stage_csv(content, local_path.name, sha256, destination)
+        staged_files = _stage_download(local_path, destination, sha256)
         record = DownloadRecord(
             url=item.url,
             local_path=str(local_path),
@@ -221,20 +210,31 @@ def download_files(
             size_bytes=len(content),
             fetched_at=datetime.now(UTC).isoformat(),
         )
-        manifest[item.url] = (
-            record.__dict__
-            if hasattr(record, "__dict__")
-            else {
-                "url": record.url,
-                "local_path": record.local_path,
-                "sha256": record.sha256,
-                "size_bytes": record.size_bytes,
-                "fetched_at": record.fetched_at,
-                **_remote_metadata(item.url),
-            }
-        )
+        manifest[item.url] = {
+            "url": record.url,
+            "local_path": record.local_path,
+            "sha256": record.sha256,
+            "size_bytes": record.size_bytes,
+            "fetched_at": record.fetched_at,
+            "staged_files": staged_files,
+            **_remote_metadata(item.url),
+        }
         records.append(record)
-    _write_manifest(manifest_path, manifest)
+    active_files = set()
+    for entry in manifest.values():
+        staged = entry.get("staged_files")
+        if not isinstance(staged, list) or not staged or not all(
+            (destination / name).is_file() for name in staged
+        ):
+            if not _cached_record_is_valid(entry):
+                raise DownloadError(f"Original ausente ou inválido para {entry['url']}")
+            staged = _stage_download(
+                Path(str(entry["local_path"])), destination, str(entry["sha256"])
+            )
+            entry["staged_files"] = staged
+        active_files.update(staged)
+    _write_json(manifest_path, manifest)
+    _write_json(destination / ACTIVE_FILES_NAME, sorted(active_files))
     return records
 
 
@@ -253,7 +253,32 @@ def prepare_csvs(source_dir: Path, destination: Path) -> list[Path]:
     return prepared
 
 
-def _load_manifest(path: Path) -> dict[str, dict[str, str | int]]:
+def active_csv_paths(raw_dir: str) -> str | list[str]:
+    """Seleciona os CSVs ativos de um download ou o diretório de uma fixture."""
+    directory = Path(raw_dir.removeprefix("file://"))
+    index = directory / ACTIVE_FILES_NAME
+    if not index.is_file():
+        if any(
+            _VERSIONED_ORIGINAL.search(path.name) for path in (directory / "originals").glob("*")
+        ):
+            raise DownloadError(
+                f"Índice de versões ausente em {directory}. "
+                "Execute o download novamente com o manifesto existente."
+            )
+        return raw_dir
+    names = json.loads(index.read_text(encoding="utf-8"))
+    if not isinstance(names, list) or not names or not all(
+        isinstance(name, str)
+        and Path(name).name == name
+        and name.endswith(".csv")
+        and (directory / name).is_file()
+        for name in names
+    ):
+        raise DownloadError(f"Índice de versões inválido ou incompleto: {index}")
+    return [str(directory / name) for name in names]
+
+
+def _load_manifest(path: Path) -> dict[str, ManifestEntry]:
     """Lê o manifesto, aceitando um arquivo ausente como catálogo vazio."""
     if not path.exists():
         return {}
@@ -263,7 +288,7 @@ def _load_manifest(path: Path) -> dict[str, dict[str, str | int]]:
     return payload
 
 
-def _cached_record_is_valid(payload: dict[str, str | int]) -> bool:
+def _cached_record_is_valid(payload: ManifestEntry) -> bool:
     """Confere existência, tamanho e SHA-256 antes de reutilizar um download local."""
     path = Path(str(payload.get("local_path", "")))
     if not path.is_file():
@@ -274,17 +299,24 @@ def _cached_record_is_valid(payload: dict[str, str | int]) -> bool:
     ).hexdigest() == payload.get("sha256")
 
 
-def _write_manifest(path: Path, manifest: dict[str, dict[str, str | int]]) -> None:
-    """Grava o manifesto por substituição atômica para evitar JSON parcial."""
+def _write_json(path: Path, data: object) -> None:
+    """Substitui um documento JSON somente depois de gravá-lo por inteiro."""
     temporary_path = path.with_suffix(path.suffix + ".tmp")
     temporary_path.write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     temporary_path.replace(path)
 
 
-def _extract_csvs(archive_path: Path, destination: Path, archive_hash: str) -> None:
+def _stage_download(path: Path, destination: Path, checksum: str) -> list[str]:
+    """Devolve os nomes canônicos da versão descarregada."""
+    if path.suffix.lower() == ".zip":
+        return [csv_path.name for csv_path in _extract_csvs(path, destination, checksum)]
+    return [_stage_csv(path.read_bytes(), path.name, checksum, destination).name]
+
+
+def _extract_csvs(archive_path: Path, destination: Path, archive_hash: str) -> list[Path]:
     """Extrai CSVs de ZIPs respeitando limites e rejeitando caminhos inseguros."""
     try:
         with zipfile.ZipFile(archive_path) as archive:
@@ -294,6 +326,9 @@ def _extract_csvs(archive_path: Path, destination: Path, archive_hash: str) -> N
                 if not item.is_dir()
                 and PurePosixPath(item.filename.replace("\\", "/")).suffix.lower() == ".csv"
             ]
+            if not members:
+                raise DownloadError("O ZIP não contém arquivos CSV")
+            staged = []
             total_size = sum(item.file_size for item in members)
             if total_size > MAX_EXTRACTED_BYTES:
                 raise DownloadError("Arquivos CSV extraídos excederiam o limite local de 512 MiB")
@@ -317,12 +352,12 @@ def _extract_csvs(archive_path: Path, destination: Path, archive_hash: str) -> N
                     temporary_path = original_path.with_suffix(original_path.suffix + ".tmp")
                     temporary_path.write_bytes(content)
                     temporary_path.replace(original_path)
-                _stage_csv(
-                    content,
-                    original_path.name,
-                    f"{archive_hash}.{file_hash}",
-                    destination,
+                staged.append(
+                    _stage_csv(
+                        content, original_path.name, f"{archive_hash}.{file_hash}", destination
+                    )
                 )
+            return staged
     except zipfile.BadZipFile as exc:
         raise DownloadError(f"Arquivo compactado inválido: {archive_path.name}") from exc
 
