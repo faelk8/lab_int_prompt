@@ -45,6 +45,12 @@ def gold_prices() -> DataFrame:
     return aggregate_gold(spark)
 
 
+@dp.materialized_view(comment="Gold mensal com percentis e variação entre meses.")
+def gold_monthly_prices() -> DataFrame:
+    """Calcula estatísticas mensais por localidade, produto e unidade."""
+    return aggregate_gold(spark, period="month")
+
+
 @dp.materialized_view(comment="Resumo de quantidade de linhas recebidas por arquivo.")
 def data_quality_report() -> DataFrame:
     """Publica contagem de linhas por arquivo sem incluir dados da revenda."""

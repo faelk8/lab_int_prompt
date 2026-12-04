@@ -15,6 +15,7 @@ from fuel_intelligence.domain.models import FuelObservation, RejectedRow
 
 SCHEMA_VERSION = "1"
 REQUIRED_DIMENSIONS = ("region", "state", "municipality", "product", "unit")
+PRICE_PATTERN = r"-?(?:[0-9]+(?:[.,][0-9]+)?|[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]+)"
 ALIASES: dict[str, tuple[str, ...]] = {
     "region": ("regiao - sigla", "regiao", "region"),
     "state": ("estado - sigla", "estado", "uf", "state"),
@@ -51,10 +52,9 @@ def resolve_columns(headers: Sequence[str]) -> dict[str, str]:
 
 def parse_brazilian_decimal(value: str) -> Decimal:
     """Interpreta preço brasileiro como Decimal sem arredondamento intermediário."""
-    cleaned = value.strip().replace("R$", "").replace("\u00a0", "").replace(" ", "")
-    cleaned = re.sub(r"[^0-9,.-]", "", cleaned)
-    if not cleaned or cleaned in {"-", ".", ","}:
-        raise InvalidOperation("valor vazio ou sem dígitos")
+    cleaned = value.strip().removeprefix("R$").strip()
+    if re.fullmatch(PRICE_PATTERN, cleaned) is None:
+        raise InvalidOperation("valor monetário inválido")
     if "," in cleaned:
         cleaned = cleaned.replace(".", "").replace(",", ".")
     try:

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import csv
+import fcntl
 import hashlib
 import io
 import json
 import re
 import time
 import zipfile
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
@@ -62,14 +64,26 @@ class _LinkParser(HTMLParser):
             self._text = []
 
 
+class _HttpPayload(bytes):
+    """Preserva a URL efetiva junto aos bytes obtidos por HTTP."""
+
+    final_url: str
+
+    def __new__(cls, content: bytes, final_url: str) -> _HttpPayload:
+        payload = super().__new__(cls, content)
+        payload.final_url = final_url
+        return payload
+
+
 def _request(url: str, timeout_seconds: int = 30) -> bytes:
     """Faz uma requisição HTTP com User-Agent explícito e timeout finito."""
     request = Request(url, headers={"User-Agent": USER_AGENT})
     with urlopen(request, timeout=timeout_seconds) as response:
         content = cast(bytes, response.read(MAX_DOWNLOAD_BYTES + 1))
+        final_url = response.geturl()
     if len(content) > MAX_DOWNLOAD_BYTES:
         raise DownloadError(f"Resposta excedeu o limite de {MAX_DOWNLOAD_BYTES} bytes")
-    return content
+    return _HttpPayload(content, final_url)
 
 
 def _remote_metadata(url: str, timeout_seconds: int = 15) -> dict[str, str]:
@@ -133,7 +147,7 @@ def select_catalog_files(
     selected = [
         item
         for item in catalog
-        if (item.year is None or start_year <= item.year <= end_year)
+        if item.year is not None and start_year <= item.year <= end_year
         and (not wanted or not item.products or bool(wanted.intersection(item.products)))
     ]
     if max_files is not None:
@@ -158,13 +172,33 @@ def download_files(
         return []
     destination.mkdir(parents=True, exist_ok=True)
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    # Os dois locks serializam destinos ou manifestos compartilhados por processos.
+    lock_paths = sorted({
+        destination.resolve() / "_download.lock",
+        manifest_path.resolve().with_suffix(manifest_path.suffix + ".lock"),
+    })
+    with ExitStack() as stack:
+        for lock_path in lock_paths:
+            handle = stack.enter_context(lock_path.open("a"))
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        return _download_locked(files, destination, manifest_path, retries, backoff_seconds)
+
+
+def _download_locked(
+    files: list[CatalogFile],
+    destination: Path,
+    manifest_path: Path,
+    retries: int,
+    backoff_seconds: float,
+) -> list[DownloadRecord]:
+    """Publica versões somente após preparar todo o lote sob locks locais."""
     manifest = _load_manifest(manifest_path)
     records: list[DownloadRecord] = []
     for item in files:
         cached = manifest.get(item.url)
         remote_metadata = _remote_metadata(item.url) if cached else {}
         if cached and _cached_record_is_valid(cached):
-            has_validator = bool(remote_metadata) and all(
+            has_validator = bool(cached.get("final_url")) and bool(remote_metadata) and all(
                 remote_metadata.get(key) == cached.get(key) for key in remote_metadata
             )
             if has_validator:
@@ -212,6 +246,7 @@ def download_files(
         )
         manifest[item.url] = {
             "url": record.url,
+            "final_url": getattr(content, "final_url", item.url),
             "local_path": record.local_path,
             "sha256": record.sha256,
             "size_bytes": record.size_bytes,

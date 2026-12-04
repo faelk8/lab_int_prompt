@@ -12,6 +12,7 @@ from typing import Any
 import streamlit as st
 
 GOLD_CSV = Path(os.environ.get("FUEL_GOLD_CSV", "data/dashboard/gold_prices"))
+MONTHLY_CSV = Path(os.environ.get("FUEL_GOLD_MONTHLY_CSV", str(GOLD_CSV) + "_monthly"))
 MINIMUM_OBSERVATIONS = 5
 
 
@@ -59,7 +60,12 @@ def main() -> None:
         st.code("make export-gold")
         st.stop()
 
-    rows = _read_gold(GOLD_CSV)
+    frequency = st.sidebar.radio("Agregação", ["Semanal", "Mensal"])
+    gold_path = MONTHLY_CSV if frequency == "Mensal" else GOLD_CSV
+    if not gold_path.exists():
+        st.info("Gere a saída mensal com make export-gold para consultar este período.")
+        st.stop()
+    rows = _read_gold(gold_path)
     if not rows:
         st.warning("O arquivo Gold está vazio ou não corresponde ao contrato esperado.")
         st.stop()
@@ -106,9 +112,15 @@ def main() -> None:
     latest = selected[-1]
     previous = selected[-2] if len(selected) > 1 else None
     delta = None
+    consecutive = bool(previous) and (
+        latest["period_start"] - previous["period_start"] == timedelta(days=7)
+        if frequency == "Semanal"
+        else (latest["period_start"].year * 12 + latest["period_start"].month)
+        - (previous["period_start"].year * 12 + previous["period_start"].month) == 1
+    )
     if (
         previous
-        and latest["period_start"] - previous["period_start"] == timedelta(days=7)
+        and consecutive
         and previous["mean_price_brl_per_unit"] > 0
     ):
         delta = (
@@ -120,15 +132,15 @@ def main() -> None:
     second.metric("Mediana da amostra", _format_price(latest["median_price_brl_per_unit"]))
     third.metric("Observações", f"{latest['observation_count']:,}".replace(",", "."))
     fourth.metric(
-        "Variação vs. semana anterior",
+        "Variação vs. período anterior",
         f"{delta:+.2f}%" if delta is not None else "—",
-        help="Compara semanas consecutivas com a mesma unidade e amostra elegível.",
+        help="Compara períodos consecutivos com a mesma unidade e amostra elegível.",
     )
     st.caption(
         f"Última data de coleta: {latest['last_collection_date'].strftime('%d/%m/%Y')} · "
         f"unidade: {latest['unit']} · fonte: CSV da pesquisa ANP"
     )
-    st.subheader("Preço médio por semana")
+    st.subheader("Preço médio por período")
     price_label = f"Preço médio ({selected_unit})"
     chart_data = {
         "Período": [row["period_start"].isoformat() for row in selected],
@@ -139,7 +151,7 @@ def main() -> None:
     st.dataframe(
         [
             {
-                "Início da semana": row["period_start"].isoformat(),
+                "Início do período": row["period_start"].isoformat(),
                 "Média (R$/unidade)": _format_price(row["mean_price_brl_per_unit"]),
                 "Mediana (R$/unidade)": _format_price(row["median_price_brl_per_unit"]),
                 "Mínimo": _format_price(row["min_price_brl_per_unit"]),
@@ -152,6 +164,28 @@ def main() -> None:
         width="stretch",
         hide_index=True,
     )
+    st.subheader("Comparar localidades")
+    comparable = [
+        row for row in rows
+        if row["product"] == selected_product and row["unit"] == selected_unit
+        and start_date <= row["period_start"] <= end_date
+        and (include_small or row["observation_count"] >= MINIMUM_OBSERVATIONS)
+    ]
+    options = sorted({f"{row['municipality']} / {row['state']}" for row in comparable})
+    chosen = st.multiselect("Localidades", options, max_selections=6, key="comparison_places")
+    comparison = [
+        {
+            "Período": row["period_start"].isoformat(),
+            "Localidade": f"{row['municipality']} / {row['state']}",
+            price_label: float(row["mean_price_brl_per_unit"]),
+            "Observações": row["observation_count"],
+        }
+        for row in comparable
+        if f"{row['municipality']} / {row['state']}" in chosen
+    ]
+    if comparison:
+        st.line_chart(comparison, x="Período", y=price_label, color="Localidade")
+        st.dataframe(comparison, hide_index=True, width="stretch")
     st.caption(
         "A pesquisa representa os estabelecimentos e períodos efetivamente amostrados pela ANP. "
         "A média não estima preço atual nem garante cobertura de todos os postos."

@@ -6,7 +6,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import StringType, StructField, StructType
 
-from fuel_intelligence.domain.normalization import REQUIRED_DIMENSIONS
+from fuel_intelligence.domain.normalization import PRICE_PATTERN, REQUIRED_DIMENSIONS
 from fuel_intelligence.infrastructure.anp_catalog import active_csv_paths
 
 CANONICAL_SCHEMA = StructType(
@@ -25,13 +25,13 @@ CANONICAL_SCHEMA = StructType(
     ]
 )
 
-_PRICE_SQL = """
-CASE
-  WHEN regexp_replace(sale_price, '[^0-9,.-]', '') RLIKE '^\\d{1,3}(\\.\\d{3})+,\\d+$'
-  THEN regexp_replace(
-    regexp_replace(sale_price, '[^0-9,.-]', ''), '\\.', ''
-  )
-  ELSE regexp_replace(sale_price, '[^0-9,.-]', '')
+_CLEAN_PRICE_SQL = r"regexp_replace(sale_price, r'(?U)^\s*(?:R[$]\s*)?|\s+$', '')"
+_PRICE_SQL = rf"""
+CASE WHEN {_CLEAN_PRICE_SQL} RLIKE r'\A{PRICE_PATTERN}\z'
+  THEN CASE WHEN instr({_CLEAN_PRICE_SQL}, ',') > 0
+    THEN replace(replace({_CLEAN_PRICE_SQL}, '.', ''), ',', '.')
+    ELSE {_CLEAN_PRICE_SQL}
+  END
 END
 """
 
@@ -72,6 +72,8 @@ def read_bronze(spark: SparkSession, raw_dir: str, delimiter: str = ",") -> Data
         spark.read.schema(CANONICAL_SCHEMA)
         .format("csv")
         .option("header", True)
+        .option("escape", '"')
+        .option("multiLine", True)
         .option("sep", delimiter)
         .option("encoding", "UTF-8")
         .option("mode", "PERMISSIVE")
@@ -126,41 +128,62 @@ def quarantine(spark: SparkSession) -> DataFrame:
     )
 
 
-def aggregate_gold(spark: SparkSession) -> DataFrame:
-    """Calcula indicadores semanais e mantém unidade e tamanho da amostra."""
+def aggregate_gold(spark: SparkSession, period: str = "week") -> DataFrame:
+    """Calcula estatísticas e variação entre períodos consecutivos comparáveis.
+
+    :param spark: Sessão com a view silver_prices registrada.
+    :param period: week para semanas ou month para meses.
+    :return: Agregados por localidade, produto, unidade e período.
+    """
+    if period not in {"week", "month"}:
+        raise ValueError("period deve ser week ou month")
+    previous_period = (
+        "date_sub(period_start, 7)" if period == "week" else "add_months(period_start, -1)"
+    )
     return spark.sql(
-        """
-        WITH weekly AS (
+        f"""
+        WITH periods AS (
           SELECT
-            region,
-            state,
-            municipality,
-            product,
-            unit,
-            date_sub(
-              collection_date,
-              pmod(dayofweek(collection_date) + 5, 7)
-            ) AS period_start,
-            sale_price_brl_per_unit,
-            collection_date
+            region, state, municipality, product, unit,
+            CAST(date_trunc('{period}', collection_date) AS DATE) AS period_start,
+            sale_price_brl_per_unit, collection_date
           FROM silver_prices
+        ),
+        aggregated AS (
+          SELECT
+            region, state, municipality, product, unit, period_start,
+            avg(sale_price_brl_per_unit) AS mean_price_brl_per_unit,
+            percentile_approx(sale_price_brl_per_unit, 0.5, 10000)
+              AS median_price_brl_per_unit,
+            percentile_approx(sale_price_brl_per_unit, 0.1, 10000)
+              AS p10_price_brl_per_unit,
+            percentile_approx(sale_price_brl_per_unit, 0.9, 10000)
+              AS p90_price_brl_per_unit,
+            min(sale_price_brl_per_unit) AS min_price_brl_per_unit,
+            max(sale_price_brl_per_unit) AS max_price_brl_per_unit,
+            stddev_pop(sale_price_brl_per_unit) AS stddev_price_brl_per_unit,
+            count(*) AS observation_count,
+            max(collection_date) AS last_collection_date
+          FROM periods
+          GROUP BY region, state, municipality, product, unit, period_start
+        ),
+        compared AS (
+          SELECT *,
+            lag(period_start) OVER series AS previous_period_start,
+            lag(mean_price_brl_per_unit) OVER series AS previous_mean_price,
+            lag(observation_count) OVER series AS previous_observation_count
+          FROM aggregated
+          WINDOW series AS (
+            PARTITION BY region, state, municipality, product, unit ORDER BY period_start
+          )
         )
-        SELECT
-          region,
-          state,
-          municipality,
-          product,
-          unit,
-          period_start,
-          avg(sale_price_brl_per_unit) AS mean_price_brl_per_unit,
-          percentile_approx(sale_price_brl_per_unit, 0.5, 10000)
-            AS median_price_brl_per_unit,
-          min(sale_price_brl_per_unit) AS min_price_brl_per_unit,
-          max(sale_price_brl_per_unit) AS max_price_brl_per_unit,
-          stddev_pop(sale_price_brl_per_unit) AS stddev_price_brl_per_unit,
-          count(*) AS observation_count,
-          max(collection_date) AS last_collection_date
-        FROM weekly
-        GROUP BY region, state, municipality, product, unit, period_start
+        SELECT *, '{period}' AS period_granularity,
+          CASE
+            WHEN previous_period_start = {previous_period}
+              AND observation_count >= 5 AND previous_observation_count >= 5
+              AND previous_mean_price > 0
+            THEN 100 * (mean_price_brl_per_unit / previous_mean_price - 1)
+          END AS price_change_pct
+        FROM compared
         """
     )
