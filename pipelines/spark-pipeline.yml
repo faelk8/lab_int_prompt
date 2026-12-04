@@ -1,0 +1,9 @@
+name: fuel_intelligence
+libraries:
+  - glob:
+      include: fuel_prices.py
+storage: file:///tmp/fuel-intelligence/pipeline-storage
+database: default
+configuration:
+  spark.sql.shuffle.partitions: "2"
+  spark.sql.session.timeZone: UTC

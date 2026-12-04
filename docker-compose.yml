@@ -1,0 +1,14 @@
+services:
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      FUEL_GOLD_CSV: /app/data/dashboard/gold_prices
+    volumes:
+      - ./data/dashboard/gold_prices:/app/data/dashboard/gold_prices:ro
+      - ./data/dashboard/gold_prices_monthly:/app/data/dashboard/gold_prices_monthly:ro
+    mem_limit: 1g
+    cpus: 1.0

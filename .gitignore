@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+04_FUEL_INTELLIGENCE_PROMPT_CODEX.md
+gap.md
+comandos.txt
+data/*
+AGENTS.md
+specs/*
+tests/*
+.github
