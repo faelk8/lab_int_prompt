@@ -67,3 +67,38 @@ def test_gold_excludes_old_revisions_and_empty_dimensions(
         }
     finally:
         spark.stop()
+
+
+def test_bronze_preserves_json_and_quarantines_malformed_prices(tmp_path: Path) -> None:
+    """Preserva aspas e quebras de linha e valida o preço inteiro em Spark."""
+    import csv
+    import json
+
+    source = tmp_path / "source"
+    source.mkdir()
+    raw = tmp_path / "raw"
+    rows = []
+    for price in ("5x,99", "1 2", "5,9,9", "1.23,45", "6R$", "NaN", "1e2",
+                  "R$ 6,29", "1.234,56", "5.125"):
+        rows.append({
+            "region": "SE", "state": "SP", "municipality": 'Cidade "Teste"\nSul',
+            "product": "Gasolina", "collection date": "2026-06-01",
+            "sale price": price, "unit": "R$/L", "nota": 'barra \\ e "aspas"',
+        })
+    with (source / "prices.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    anp_catalog.prepare_csvs(source, raw)
+    spark = SparkSession.builder.master("local[2]").getOrCreate()
+    try:
+        bronze = read_bronze(spark, str(raw))
+        assert [json.loads(row.source_payload_json) for row in bronze.collect()] == rows
+        bronze.createOrReplaceTempView("bronze_prices")
+        silver = normalize_silver(spark)
+        assert sorted(row.sale_price_brl_per_unit for row in silver.collect()) == [
+            Decimal("5.125"), Decimal("6.290"), Decimal("1234.560")
+        ]
+        assert sum(row.rejected_rows for row in quarantine(spark).collect()) == 7
+    finally:
+        spark.stop()

@@ -78,3 +78,10 @@ def test_normalized_observation_does_not_expose_raw_columns() -> None:
     assert "cnpj" not in observation
     assert "endereco" not in observation
     assert observation["sale_price_brl_per_unit"] == "6.20"
+
+
+@pytest.mark.parametrize("value", ["5x,99", "1 2", "5,9,9", "1.23,45", "6R$", "NaN", "1e2"])
+def test_decimal_rejects_malformed_input(value: str) -> None:
+    """Rejeita toda a entrada malformada sem remover seus caracteres."""
+    with pytest.raises(InvalidOperation):
+        parse_brazilian_decimal(value)

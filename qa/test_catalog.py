@@ -7,7 +7,9 @@ import hashlib
 import io
 import json
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.error import URLError
 
 import pytest
 
@@ -22,9 +24,11 @@ def test_select_catalog_files_filters_year_products_and_limit() -> None:
         CatalogFile("https://x/2025-gasolina.csv", "gasolina", 2025, ("gasolina",)),
         CatalogFile("https://x/2025-glp.csv", "glp", 2025, ("glp",)),
         CatalogFile("https://x/2026-gasolina.csv", "gasolina", 2026, ("gasolina",)),
+        CatalogFile("https://x/ultimas.csv", "gasolina", None, ("gasolina",)),
     ]
     result = select_catalog_files(files, 2025, 2025, ("gasolina",), max_files=1)
     assert [item.url for item in result] == ["https://x/2025-gasolina.csv"]
+    assert len(select_catalog_files(files, 2025, 2025, ("gasolina",))) == 1
 
 
 def test_download_files_writes_hash_versioned_file_and_manifest(
@@ -169,3 +173,81 @@ def test_revision_replaces_active_files_without_deleting_history(
     with pytest.raises(anp_catalog.DownloadError):
         anp_catalog.download_files([link], raw, manifest)
     assert anp_catalog.active_csv_paths(str(raw)) == active
+
+
+def test_request_records_actual_redirect_url(tmp_path: Path, monkeypatch) -> None:
+    """Registra a URL final do GET mesmo quando HEAD está indisponível."""
+    payload = (
+        b"region;state;municipality;product;Data da Coleta;Valor de Venda;unit\n"
+        b"SE;SP;Cidade Exemplo;Gasolina;01/06/2026;7,00;R$/L\n"
+    )
+    final_url = "https://example.invalid/redirected/prices.csv"
+
+    class Response(io.BytesIO):
+        """Simula a resposta HTTP redirecionada."""
+
+        def geturl(self) -> str:
+            """Retorna a URL observada após o redirecionamento."""
+            return final_url
+
+    monkeypatch.setattr(anp_catalog, "urlopen", lambda *args, **kwargs: Response(payload))
+    monkeypatch.setattr(anp_catalog, "_remote_metadata", lambda _url: {})
+    item = CatalogFile("https://example.invalid/prices.csv", "preços", 2026, ())
+    manifest = tmp_path / "manifest.json"
+    anp_catalog.download_files([item], tmp_path / "raw", manifest)
+    assert json.loads(manifest.read_text())[item.url]["final_url"] == final_url
+
+
+def test_failed_batch_retains_active_index_and_retry_recovers(tmp_path: Path, monkeypatch) -> None:
+    """Falha de rede no meio do lote conserva a seleção anterior até a retomada."""
+    raw = tmp_path / "raw"
+    manifest = tmp_path / "manifest.json"
+    first = CatalogFile("https://example.invalid/a.csv", "a", 2025, ())
+    second = CatalogFile("https://example.invalid/b.csv", "b", 2026, ())
+    header = "region;state;municipality;product;Data da Coleta;Valor de Venda;unit\n"
+    payload = (header + "SE;SP;Cidade Exemplo;Gasolina;01/06/2025;5,00;R$/L\n").encode()
+    monkeypatch.setattr(anp_catalog, "_remote_metadata", lambda _url: {})
+    monkeypatch.setattr(anp_catalog, "_request", lambda _url: payload)
+    anp_catalog.download_files([first], raw, manifest)
+    previous_index = (raw / anp_catalog.ACTIVE_FILES_NAME).read_bytes()
+    previous_manifest = manifest.read_bytes()
+    calls = []
+
+    def fail_second(url: str) -> bytes:
+        calls.append(url)
+        if url == second.url:
+            raise URLError("falha simulada")
+        return payload.replace(b"5,00", b"7,00")
+
+    monkeypatch.setattr(anp_catalog, "_request", fail_second)
+    with pytest.raises(anp_catalog.DownloadError):
+        anp_catalog.download_files([first, second], raw, manifest, backoff_seconds=0)
+    assert calls.count(second.url) == 3
+    assert manifest.read_bytes() == previous_manifest
+    assert (raw / anp_catalog.ACTIVE_FILES_NAME).read_bytes() == previous_index
+    monkeypatch.setattr(anp_catalog, "_request", lambda _url: payload.replace(b"5,00", b"7,00"))
+    anp_catalog.download_files([first, second], raw, manifest)
+    assert set(json.loads(manifest.read_text())) == {first.url, second.url}
+    assert len(anp_catalog.active_csv_paths(str(raw))) == 2
+
+
+def test_concurrent_downloads_preserve_both_manifest_entries(tmp_path: Path, monkeypatch) -> None:
+    """Dois escritores no mesmo destino preservam as entradas publicadas."""
+    payload = (
+        b"region;state;municipality;product;Data da Coleta;Valor de Venda;unit\n"
+        b"SE;SP;Cidade Exemplo;Gasolina;01/06/2026;7,00;R$/L\n"
+    )
+    monkeypatch.setattr(anp_catalog, "_request", lambda _url: payload)
+    monkeypatch.setattr(anp_catalog, "_remote_metadata", lambda _url: {})
+    items = [CatalogFile(f"https://example.invalid/{name}.csv", name, 2026, ())
+             for name in ("a", "b")]
+    manifest = tmp_path / "manifest.json"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(anp_catalog.download_files, [item], tmp_path / "raw", manifest)
+            for item in items
+        ]
+        for future in futures:
+            future.result(timeout=10)
+    assert set(json.loads(manifest.read_text())) == {item.url for item in items}
+    assert len(anp_catalog.active_csv_paths(str(tmp_path / "raw"))) == 2
