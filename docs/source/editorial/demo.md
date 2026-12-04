@@ -15,3 +15,9 @@ com fixture, limites atuais e acesso ao portal.
 Antes de compartilhar, confira se as telas usam a fixture ou apenas agregados,
 se a origem está creditada, se termos e licença foram confirmados e se os
 resultados mostrados correspondem à execução. O roteiro está pronto para gravação.
+
+## Captura realizada
+
+A gravação local com fixture sintética de 100 linhas mostra o painel e a comparação de localidades. O vídeo é um artefato da demonstração, sem dados reais de revenda.
+
+[Assistir à demonstração](../_static/demo.webm) · [Painel semanal](../_static/images/dashboard-semanal.png) · [Comparação](../_static/images/dashboard-comparacao.png) · [Portal claro](../_static/images/portal-light.png) · [Portal escuro](../_static/images/portal-dark.png) · [Portal móvel](../_static/images/portal-mobile.png).

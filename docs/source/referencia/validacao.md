@@ -25,16 +25,33 @@ observação de R$ 7,00. O teste também verificou a rejeição de cada uma das
 cinco dimensões obrigatórias vazias. No Streamlit, a seleção de unidade
 isolou os valores e a variação semanal de cada série.
 
-## O que falta para concluir a especificação
+## Conclusão da implementação
 
-| Prioridade | Entrega | Evidência esperada |
-| --- | --- | --- |
-| Alta | Validar dois períodos históricos definidos e a variedade de formatos reais, inclusive ZIP | Manifesto em escopo, schema comparado e execução SDP sobre amostra real. Nesta auditoria, um dos dois CSVs era móvel e apenas o job PySpark processou os dados reais. |
-| Alta | Confirmar termos de redistribuição e licença do código | Referência oficial e decisão registrada antes de publicação. |
-| Alta | Completar os indicadores | Gold mensal, variação semanal/mensal em tabela, percentis adicionais e comparação simultânea de localidades. |
-| Alta | Endurecer a regra de atualização | Registrar URL final após redirecionamento, validar schema drift, revisão/late data e interrupção e retomada. Definir chave para revisões da origem. |
-| Média | Completar qualidade e operação | Fixture de 100 linhas, cobertura, regressão E2E automatizada, CI, métricas operacionais e baseline de capacidade. |
-| Média | Completar apresentação e distribuição | Gravar demonstração. Restaurar acesso GitHub, criar Issue e revisar PR. |
+As correções cobrem a versão ativa por URL, rejeição de dimensões obrigatórias
+vazias, séries isoladas por unidade, validação integral do preço e preservação
+do JSON Bronze. Os testes de preço incluem caracteres inválidos e milhares.
+Os testes de ingestão incluem ZIP, revisão, redirecionamento, schema inválido,
+retomada e escritores concorrentes.
 
-Forecasting e streaming com Kafka são extensões opcionais. O pipeline batch
-e o dashboard local compõem o MVP funcional validado.
+A suíte completa com Spark habilitado passou em 34 testes. A cobertura medida
+do pacote foi 83%, com 94% em normalização e 91% no adaptador ANP.
+O painel oferece Gold semanal e mensal, percentis 10/90, variação persistida
+e comparação de até seis localidades. Os testes analíticos verificam lacunas
+de períodos e amostra insuficiente.
+
+A fixture adicional de cem linhas está em `examples/demo/anp_demo.csv`.
+Ela gerou 20 grupos semanais e oito mensais, sem rejeições nem duplicatas,
+em 3,927 segundos de processamento local após iniciar Spark. Esse resultado
+mede uma execução pequena e serve como baseline reproduzível.
+
+## Limites operacionais
+
+O SDP concluiu também com dois períodos históricos reais sem sobreposição: segundo semestre de 2024 em ZIP e janeiro de 2025 em CSV. A leitura dos Parquets persistidos encontrou 467.891 linhas na Bronze e Silver, zero grupos de quarentena, 52.005 grupos semanais e 12.357 mensais. O manifesto local registra URLs finais e SHA-256.
+
+O workflow de CI está preparado localmente em `.github/workflows/ci.yml`.
+A regra de exclusão solicitada para `.github` impede seu envio. As verificações
+equivalentes foram executadas localmente. Os originais ANP permanecem locais.
+O código tem direitos reservados, conforme decisão do titular em LICENSE.
+Revisões da mesma URL substituem a contribuição anterior. Fontes de URLs
+diferentes com períodos sobrepostos exigem seleção explícita para evitar
+contar revisões conflitantes. Forecasting e streaming são extensões opcionais.

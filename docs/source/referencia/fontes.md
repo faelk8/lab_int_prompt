@@ -21,7 +21,17 @@ conteúdo ao longo do tempo. O SHA acima identifica somente a cópia validada.
 Há até três tentativas por arquivo com backoff exponencial e limites de
 256 MiB por resposta e 512 MiB total extraído por ZIP.
 
-A autorização específica para redistribuição dos arquivos e a licença do
-código ainda precisam de confirmação. Mantenha originais e Bronze em
-armazenamento local controlado. A exclusão de colunas do agregado não
-equivale a uma garantia formal de anonimização.
+O código original tem todos os direitos reservados por escolha do titular,
+conforme o arquivo LICENSE. Dependências continuam sujeitas às próprias licenças.
+
+O rodapé da página oficial da ANP informa Creative Commons Atribuição-SemDerivações
+3.0 Não Adaptada. Essa declaração cobre o conteúdo do site. Os originais baixados
+permanecem locais, e as demonstrações publicadas usam dados sintéticos.
+A permissão específica para redistribuir conjuntos transformados da ANP deve
+ser esclarecida antes de distribuí-los. A consulta local e a atribuição à fonte
+constituem o escopo desta entrega.
+
+Fonte consultada em 4 de dezembro de 2026:
+[ANP — série histórica](https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/serie-historica-de-precos-de-combustiveis).
+
+Em 4 de dezembro de 2026, o SDP processou também o [ZIP automotivo do segundo semestre de 2024](https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/arquivos/shpc/dsas/ca/ca-2024-02.zip), SHA-256 `63952c6786fe96289a643fdfbf4cf15e29264fb6a4c0be916a0708687aed71d4`, e o CSV de janeiro de 2025 acima. A execução produziu 467.891 linhas Silver e 52.005 grupos Gold semanais. Os originais continuam locais.

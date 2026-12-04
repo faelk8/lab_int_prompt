@@ -48,7 +48,7 @@ que executa as mesmas transformações SQL no job PySpark.
 ## Arquivos reais
 
 Execute o comando primeiro com `--dry-run` para inspecionar a seleção.
-Links cujo ano é desconhecido podem aparecer mesmo com filtro de ano.
+Links sem ano identificado são excluídos do filtro histórico.
 O filtro de produtos escolhe arquivos e um arquivo pode conter mais de um produto.
 
 ```bash
@@ -90,3 +90,18 @@ SPARK_LOCAL_IP=127.0.0.1 FUEL_SPARK_TESTS=1 poetry run pytest -q
   A data exibida é a última coleta do grupo selecionado.
 - Preserve os originais e o manifesto para auditoria. Para repetir a análise,
   prefira destinos novos e mantenha arquivos reais e sintéticos separados.
+
+## Resultados e diagnóstico operacional
+
+O job gera a Gold semanal no destino escolhido, a Gold mensal com sufixo
+`_monthly` e um relatório `_quality.json`. O relatório informa duração,
+linhas por segundo, aceites, rejeições, duplicatas e última coleta.
+Essas métricas descrevem a execução local realizada.
+
+Use `make sdp-run` para criar um warehouse isolado em cada execução.
+O comando imprime o diretório para inspeção. Use `make coverage` para
+executar os testes, incluindo Spark, e medir cobertura.
+
+O workflow `.github/workflows/ci.yml` foi preparado localmente.
+A regra de exclusão do repositório impede seu rastreamento, portanto os
+checks são executados localmente antes da revisão de integração.

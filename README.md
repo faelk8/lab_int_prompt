@@ -1,6 +1,6 @@
 <h1 align="center">Fuel Intelligence</h1>
 
-<p align="center">Da pesquisa de preços da ANP a indicadores semanais por município, UF e combustível.</p>
+<p align="center">Da pesquisa de preços da ANP a indicadores semanais e mensais por município, UF e combustível.</p>
 
 Laboratório local de engenharia de dados com PySpark, Spark Declarative Pipelines e Streamlit. Explore como os preços observados variam ao longo do tempo e confira quantas coletas sustentam cada indicador. O painel apresenta médias, medianas, mínimos, máximos e a última data de coleta. Os valores descrevem a amostra histórica da pesquisa.
 
@@ -15,7 +15,7 @@ make export-gold
 make dashboard
 ```
 
-Abra [localhost:8501](http://127.0.0.1:8501). Depois da inst-alação, a demonstração com a [fixture sintética](examples/fixtures/anp_prices_synthetic.csv) roda sem acessar a ANP. Ela contém nove linhas de uma cidade fictícia. O fluxo aceita oito, rejeita uma por data inválida e gera dois grupos semanais.
+Abra [localhost:8501](http://127.0.0.1:8501). Depois da instalação, a demonstração com a [fixture sintética](examples/fixtures/anp_prices_synthetic.csv) roda sem acessar a ANP. Ela contém nove linhas de uma cidade fictícia. O fluxo aceita oito, rejeita uma por data inválida e gera dois grupos semanais.
 
 No painel, selecione **Gasolina Comum** para ver a média sintética de **R$ 6,24/L**, calculada sobre cinco observações. Para ver o grupo de etanol, habilite a opção de incluir amostras com menos de cinco observações.
 
@@ -30,7 +30,7 @@ flowchart LR
     CSV --> B["Bronze · linhas e origem"]
     B --> S["Silver · validação e deduplicação"]
     B --> Q["Quarentena e qualidade"]
-    S --> G["Gold · agregados semanais"]
+    S --> G["Gold · agregados semanais e mensais"]
     CSV --> J["Job PySpark · mesmas consultas SQL"]
     J --> C["CSV Gold"]
     C --> P["Painel Streamlit"]
@@ -46,11 +46,11 @@ A CLI descobre os arquivos no catálogo e prepara CSVs canônicos. O Spark Decla
 | Verificação | Resultado observado |
 | --- | --- |
 | SDP com dados sintéticos | 9 linhas na Bronze, 8 na Silver, 1 rejeição e 2 grupos na Gold. Duplicar a entrada preservou a Gold. |
-| Job PySpark com dados reais | 2 CSVs oficiais da ANP verificados por SHA-256 e 9.375 grupos semanais gerados. |
+| Job PySpark com dados reais | CSV de janeiro de 2025 e ZIP do segundo semestre de 2024 verificados por SHA-256. O SDP gerou 52.005 grupos semanais e 12.357 mensais. |
 | Painel e ambiente | Streamlit com Gold real, construção da imagem Docker e healthcheck HTTP validados. |
-| Qualidade do código | 18 testes aprovados. Ruff, mypy e lockfile conferidos. |
+| Qualidade do código | 34 testes aprovados com Spark, cobertura de 83%. Ruff, mypy, lockfile e Sphinx conferidos. |
 
-O MVP semanal está validado localmente. A especificação ainda prevê Gold mensal, comparação simultânea entre localidades, verificação de ZIP real no SDP e cenários adicionais de recuperação. A licença do código e as condições de redistribuição precisam de confirmação antes de publicar artefatos. Consulte as [evidências e os critérios pendentes](docs/source/referencia/validacao.md) e o [inventário de fontes](docs/source/referencia/fontes.md).
+O painel oferece Gold semanal e mensal, percentis 10/90, variação entre períodos e comparação simultânea de até seis localidades. O código original tem todos os direitos reservados, conforme [LICENSE](LICENSE). Os dados oficiais permanecem locais e as demonstrações publicadas usam a fixture sintética. Consulte as [evidências e os critérios pendentes](docs/source/referencia/validacao.md) e o [inventário de fontes](docs/source/referencia/fontes.md).
 
 Para repetir as verificações de código:
 

@@ -147,6 +147,11 @@ html[data-secondary-sidebar="closed"] #pst-secondary-sidebar {
     .bd-article {
         line-height: 1.65;
     }
+
+    .mermaid svg {
+        max-width: none;
+        min-width: 720px;
+    }
 }
 
 /* Página inicial em formato de catálogo. */
